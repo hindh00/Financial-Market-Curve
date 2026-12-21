@@ -38,11 +38,21 @@ jobs:
         run: |
           set -euo pipefail
 
-          run_id=$(curl -sf -X POST "$DATABRICKS_HOST/api/2.1/jobs/run-now" \
+          # The secret may be a bare hostname. Without a scheme curl uses plain
+          # HTTP, which Databricks rejects (and which would expose the token).
+          host="${DATABRICKS_HOST#http://}"
+          host="${host#https://}"
+          DATABRICKS_HOST="https://${host%/}"
+
+          # --fail-with-body keeps the API's error message, so print it.
+          if ! response=$(curl -sS --fail-with-body -X POST "$DATABRICKS_HOST/api/2.1/jobs/run-now" \
             -H "Authorization: Bearer $DATABRICKS_TOKEN" \
             -H "Content-Type: application/json" \
-            -d "{\"job_id\": $DATABRICKS_JOB_ID}" \
-            | python3 -c "import sys, json; print(json.load(sys.stdin)['run_id'])")
+            -d "{\"job_id\": $DATABRICKS_JOB_ID}"); then
+            echo "::error::Databricks refused to start the job: $response"
+            exit 1
+          fi
+          run_id=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['run_id'])")
 
           echo "Triggered Databricks job run $run_id, polling for completion..."
 

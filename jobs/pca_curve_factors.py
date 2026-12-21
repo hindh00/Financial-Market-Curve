@@ -19,6 +19,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger("pca_curve_factors")
 
 N_COMPONENTS = 3
+INSERT_BATCH_SIZE = 500
 FACTOR_LABELS = ["level", "slope", "curvature"]
 CATALOG_NAME = "financial_market_curve"  # keep in sync with dbt_project.yml's catalog_name var
 
@@ -83,22 +84,20 @@ def write_factors(conn, factors: pd.DataFrame, explained_variance_ratio: np.ndar
                 explained_variance_ratio_pc3 DOUBLE
             ) USING DELTA
         """)
+        # Multi-row INSERTs: executemany sends one statement per row, which at
+        # ~1.4 rows/s means ~30 minutes for the full history. Values are only
+        # dates and floats this script computed, so inlining them is safe.
+        evr = ", ".join(repr(float(r)) for r in explained_variance_ratio)
         rows = [
-            (
-                row["observation_date"],
-                row["pc1_level"],
-                row["pc2_slope"],
-                row["pc3_curvature"],
-                float(explained_variance_ratio[0]),
-                float(explained_variance_ratio[1]),
-                float(explained_variance_ratio[2]),
-            )
-            for _, row in factors.iterrows()
+            f"(DATE'{row.observation_date}', {float(row.pc1_level)!r}, "
+            f"{float(row.pc2_slope)!r}, {float(row.pc3_curvature)!r}, {evr})"
+            for row in factors.itertuples(index=False)
         ]
-        cursor.executemany(
-            f"INSERT INTO {CATALOG_NAME}.gold.pca_curve_factors_raw VALUES (?, ?, ?, ?, ?, ?, ?)",
-            rows,
-        )
+        for start in range(0, len(rows), INSERT_BATCH_SIZE):
+            cursor.execute(
+                f"INSERT INTO {CATALOG_NAME}.gold.pca_curve_factors_raw VALUES "
+                + ", ".join(rows[start : start + INSERT_BATCH_SIZE])
+            )
 
 
 def main() -> int:
@@ -128,4 +127,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Databricks marks the task FAILED on any SystemExit, even sys.exit(0).
+    exit_code = main()
+    if exit_code:
+        sys.exit(exit_code)
