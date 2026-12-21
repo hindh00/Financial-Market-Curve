@@ -15,7 +15,8 @@ dependencies = [
 # Required by Databricks serverless "Project" environments (Configure
 # environment -> ./pyproject.toml) — without this, the job run fails with
 # INVALID_PARAMETER_VALUE before the pca_curve_factors task even starts.
-environment_version = "2"
+# Project environments only accept version 5 or later.
+environment_version = "5"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
